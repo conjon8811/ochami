@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 
 	"github.com/OpenCHAMI/bss/pkg/bssTypes"
 	"github.com/spf13/cobra"
@@ -26,18 +27,28 @@ import (
 func newCmdBootImageSet() *cobra.Command {
 	// bootImageSetCmd represents the "bss boot image set" command
 	var bootImageSetCmd = &cobra.Command{
-		Use:   "set (-x <xname>[,...] | -m <mac>[,...] | -n <nid>[,...]) <image>",
+		Use:   "set (-x <xname>[,...] | -m <mac>[,...] | -n <nid>[,...]) <kernel-parameter>",
 		Args:  cobra.ExactArgs(1),
-		Short: "Set root= kernel command line for one or more nodes, overwriting any previously set",
-		Long: `Set root= kernel command line for one or more nodes, overwriting any previously set.
+		Short: "Set kernel command line parameter for one or more nodes, overwriting any previously set value for that parameter",
+		Long: `Set kernel command line parameter for one or more nodes, overwriting any previously set value for that parameter.
 At least one of --xname, --mac, or --nid is required to tell ochami which
 components need modification.
+
+The <kernel-parameter> argument can be:
+  - A key=value pair (e.g., "root=/dev/sda1" or "rd.live.image=http://...")
+  - A value only (e.g., "live:https://...") which will default to "root=" for backward compatibility
 
 An access token is required.
 
 See ochami-bss(1) for more details.`,
-		Example: `  # Set nodes to boot live image
-  ochami bss boot image set --mac 00:de:ad:be:ef:00,de:ca:fc:0f:fe:ee live:https://172.16.0.254/image.squashfs`,
+		Example: `  # Set nodes to boot live image (backward compatible - assumes root=)
+  ochami bss boot image set --mac 00:de:ad:be:ef:00,de:ca:fc:0f:fe:ee live:https://172.16.0.254/image.squashfs
+
+  # Set custom root parameter explicitly
+  ochami bss boot image set --xname x3000c0s1b0n0 root=/dev/sda1
+
+  # Set different kernel parameter (e.g., for dracut live images)
+  ochami bss boot image set --mac 00:de:ad:be:ef:00 rd.live.image=http://172.16.0.254/image.squashfs`,
 		Run: func(cmd *cobra.Command, args []string) {
 			// Create client to use for requests
 			bssClient := bss_lib.GetClient(cmd)
@@ -162,7 +173,19 @@ See ochami-bss(1) for more details.`,
 			for bpIdx, bp := range bps {
 				// Edit parameters for nodes
 				k := kargs.NewKargs([]byte(bp.Params))
-				k.SetKarg("root", args[0])
+				arg := args[0]
+
+				// Parse the argument to determine if it's a key=value pair or just a value
+				if strings.Contains(arg, "=") {
+					// It's a key=value pair, parse and set accordingly
+					parts := strings.SplitN(arg, "=", 2)
+					key := parts[0]
+					value := parts[1]
+					k.SetKarg(key, value)
+				} else {
+					// Backward compatibility: if no '=' present, assume it's a root value
+					k.SetKarg("root", arg)
+				}
 				bps[bpIdx].Params = k.String()
 
 				// Send modified params back to BSS
